@@ -25,6 +25,50 @@
 #include "system.h"
 #include "devicedata.h"
 
+#define GPIO_LCD_WR GPIO_PB(17)
+#define GPIO_LCD_DC GPIO_PB(20)
+
+static uint8_t lcd_read_byte(void)
+{
+    gpio_set_level(GPIO_LCD_RD, 0);
+    udelay(1);
+    uint8_t value = REG_GPIO_PIN(GPIO_A) & 0xff;
+    gpio_set_level(GPIO_LCD_RD, 1);
+    udelay(1);
+    return value;
+}
+
+static uint32_t lcd_read_id(void)
+{
+    gpioz_configure(GPIO_A, 0xff, GPIOF_INPUT);
+    gpio_set_function(GPIO_LCD_WR, GPIOF_OUTPUT(1));
+    gpio_set_function(GPIO_LCD_DC, GPIOF_OUTPUT(1));
+    gpio_set_level(GPIO_LCD_CE, 0);
+    udelay(1);
+
+    gpio_set_level(GPIO_LCD_DC, 0);
+    gpio_set_level(GPIO_LCD_WR, 0);
+    jz_set(GPIO_PAT0(GPIO_A), 0x04);
+    jz_clr(GPIO_PAT0(GPIO_A), 0xfb);
+    jz_clr(GPIO_PAT1(GPIO_A), 0xff);
+    udelay(1);
+    gpio_set_level(GPIO_LCD_WR, 1);
+    gpio_set_level(GPIO_LCD_DC, 1);
+    jz_set(GPIO_PAT1(GPIO_A), 0xff);
+
+    lcd_read_byte();
+    uint32_t id = lcd_read_byte() << 16;
+    id |= lcd_read_byte() << 8;
+    id |= lcd_read_byte();
+
+    gpio_set_level(GPIO_LCD_CE, 1);
+    udelay(1);
+    gpioz_configure(GPIO_A, 0xff, GPIOF_DEVICE(1));
+    gpio_set_function(GPIO_LCD_WR, GPIOF_DEVICE(1));
+    gpio_set_function(GPIO_LCD_DC, GPIOF_DEVICE(1));
+    return id;
+}
+
 /* for reference on these command/data hex values, see the mipi dcs lcd spec.  *
  * Not everything here is there, but all the standard stuff is.                */
 
@@ -214,6 +258,15 @@ static const uint32_t erosqnative_lcd_cmd_enable_v1[] = {
     LCD_INSTR_DAT,      0x32,
     LCD_INSTR_DAT,      0x35,
     LCD_INSTR_DAT,      0x0f,
+    LCD_INSTR_END,
+};
+
+static const uint32_t erosqnative_lcd_cmd_invert[] = {
+    LCD_INSTR_CMD,      0x21,
+    LCD_INSTR_END,
+};
+
+static const uint32_t erosqnative_lcd_cmd_display_on[] = {
     /* Exit Sleep */
     LCD_INSTR_CMD,      0x11,
     LCD_INSTR_UDELAY,   120000,
@@ -294,6 +347,8 @@ void lcd_tgt_enable(bool enable)
         gpio_set_level(GPIO_LCD_RESET, 1);
         mdelay(12);
 
+        bool inverted_ili9342c = device_data.hw_rev == 4 && lcd_read_id() == 0xe30000;
+
         /* set the clock */
         lcd_set_clock(X1000_CLK_SCLK_A, 20000000);
 
@@ -303,13 +358,16 @@ void lcd_tgt_enable(bool enable)
         mdelay(5);
         gpio_set_level(GPIO_LCD_CE, 0);
 
-        if (device_data.hw_rev >= 3)
+        if (device_data.hw_rev >= 3 && !inverted_ili9342c)
         {
             lcd_exec_commands(&erosqnative_lcd_cmd_enable_v3[0]);
         }
         else
         {
-            lcd_exec_commands(&erosqnative_lcd_cmd_enable_v1[0]);
+            lcd_exec_commands(erosqnative_lcd_cmd_enable_v1);
+            if (inverted_ili9342c)
+                lcd_exec_commands(erosqnative_lcd_cmd_invert);
+            lcd_exec_commands(erosqnative_lcd_cmd_display_on);
         }
     } else {
         /* doesn't flash white if we don't do anything... */

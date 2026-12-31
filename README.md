@@ -83,6 +83,10 @@ This gives `build/rockbox.zip`.
 
 Bluetooth works on hardware revision 4 (hw4) only.
 
+HW4 players ship with different displays. Rockbox checks the LCD ID at startup
+and enables color inversion for the ILI9342C (`E30000`). If it can't read the
+ID, it uses the standard HW4 display settings.
+
 ## License
 
 GNU General Public License v2, like Rockbox. See [docs/COPYING](docs/COPYING).
